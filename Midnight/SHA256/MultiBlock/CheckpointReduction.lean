@@ -3,9 +3,9 @@ import Midnight.SHA256.Semantics.LinearNormalization
 import Midnight.SHA256.Semantics.WitnessCheckpointModel
 import Lean
 
-/-! The `cbv` setup of the 24-byte checkpoint checks (`WitnessCheckpointChecks`), for the 134-byte
+/-! The `cbv` setup of the 24-byte checkpoint checks (`WitnessCheckpointChecks`), for the multi-block
 stages: `multiblock_checkpoint_reduction in` elaborates one declaration under it, and
-`multiblock_unfold` opens a round or schedule stage down to its gadgets. -/
+`multiblock_unfold` opens a round or schedule stage of the current namespace down to its gadgets. -/
 namespace Midnight.SHA256.MultiBlock.CheckpointReduction
 open Halo2 Lean Elab Command
 
@@ -32,30 +32,32 @@ elab "multiblock_checkpoint_reduction" " in " declaration:command : command => d
 
 /-- `multiblock_unfold stage` unfolds the stage's operations and action, and for round and
 schedule stages the gadgets below them. -/
-macro "multiblock_unfold " stage:ident : tactic => do
-  let .str .anonymous name := stage.getId | Lean.Macro.throwError "expected a stage name"
-  let ns := `Midnight.SHA256.MultiBlock.Checkpoints
+elab "multiblock_unfold " stage:ident : tactic => do
+  let .str .anonymous name := stage.getId | throwError "expected a stage name"
+  let ns ← getCurrNamespace
   let ops := Lean.mkIdentFrom stage (.str ns (name ++ "Operations"))
   let act := Lean.mkIdentFrom stage (.str ns (name ++ "Action"))
-  if (name.splitOn "round").length > 1 then
-    `(tactic| dsimp only [$ops:ident, $act:ident,
-      Midnight.SHA256.Semantics.WitnessCheckpointModel.operations,
-      Midnight.SHA256.WitnessCircuit.compressionRound, Midnight.SHA256.WitnessCircuit.majority,
-      Midnight.SHA256.WitnessCircuit.choice, Midnight.SHA256.WitnessCircuit.prepareA,
-      Midnight.SHA256.WitnessCircuit.prepareE, Midnight.SHA256.WitnessCircuit.prepare,
-      Midnight.SHA256.WitnessCircuit.bigSigma0, Midnight.SHA256.WitnessCircuit.bigSigma1,
-      Midnight.SHA256.WitnessCircuit.sigma0, Midnight.SHA256.WitnessCircuit.sigma1,
-      Midnight.SHA256.WitnessCircuit.sigma, Midnight.SHA256.WitnessCircuit.spread111110,
-      Midnight.SHA256.WitnessCircuit.plainAndSpread, Midnight.SHA256.WitnessCircuit.scopy,
-      Midnight.SHA256.WitnessCircuit.sa])
-  else if (name.splitOn "expand").length > 1 then
-    `(tactic| dsimp only [$ops:ident, $act:ident,
-      Midnight.SHA256.Semantics.WitnessCheckpointModel.operations,
-      Midnight.SHA256.WitnessCircuit.sigma0, Midnight.SHA256.WitnessCircuit.sigma1,
-      Midnight.SHA256.WitnessCircuit.sigma, Midnight.SHA256.WitnessCircuit.spread111110,
-      Midnight.SHA256.WitnessCircuit.plainAndSpread, Midnight.SHA256.WitnessCircuit.scopy,
-      Midnight.SHA256.WitnessCircuit.sa])
-  else
-    `(tactic| skip)
+  let tactic : Lean.TSyntax `tactic ← do
+    if (name.splitOn "round").length > 1 then
+      `(tactic| dsimp only [$ops:ident, $act:ident,
+        Midnight.SHA256.Semantics.WitnessCheckpointModel.operations,
+        Midnight.SHA256.WitnessCircuit.compressionRound, Midnight.SHA256.WitnessCircuit.majority,
+        Midnight.SHA256.WitnessCircuit.choice, Midnight.SHA256.WitnessCircuit.prepareA,
+        Midnight.SHA256.WitnessCircuit.prepareE, Midnight.SHA256.WitnessCircuit.prepare,
+        Midnight.SHA256.WitnessCircuit.bigSigma0, Midnight.SHA256.WitnessCircuit.bigSigma1,
+        Midnight.SHA256.WitnessCircuit.sigma0, Midnight.SHA256.WitnessCircuit.sigma1,
+        Midnight.SHA256.WitnessCircuit.sigma, Midnight.SHA256.WitnessCircuit.spread111110,
+        Midnight.SHA256.WitnessCircuit.plainAndSpread, Midnight.SHA256.WitnessCircuit.scopy,
+        Midnight.SHA256.WitnessCircuit.sa])
+    else if (name.splitOn "expand").length > 1 then
+      `(tactic| dsimp only [$ops:ident, $act:ident,
+        Midnight.SHA256.Semantics.WitnessCheckpointModel.operations,
+        Midnight.SHA256.WitnessCircuit.sigma0, Midnight.SHA256.WitnessCircuit.sigma1,
+        Midnight.SHA256.WitnessCircuit.sigma, Midnight.SHA256.WitnessCircuit.spread111110,
+        Midnight.SHA256.WitnessCircuit.plainAndSpread, Midnight.SHA256.WitnessCircuit.scopy,
+        Midnight.SHA256.WitnessCircuit.sa])
+    else
+      `(tactic| skip)
+  Lean.Elab.Tactic.evalTactic tactic
 
 end Midnight.SHA256.MultiBlock.CheckpointReduction

@@ -1,11 +1,10 @@
-import Midnight.SHA256.MultiBlock.CheckpointRegions
-import Midnight.SHA256.MultiBlock.Placement
+import Midnight.SHA256.MultiBlock.RegionFacts
 
 /-! The region-local structural facts of any operations whose regions pass `RegionOK`, which the
-134-byte body does at every offset (`CheckpointRegions.bodyRegions`): registration, lookup activations, distinct advice writes,
+body does at every offset and every generated length (`CheckpointRegions.bodyRegions`): registration, lookup activations, distinct advice writes,
 agreeing fixed writes, and fixed writes only in columns below the tables'. -/
 namespace Midnight.SHA256.MultiBlock.Structural
-open Halo2 Checkpoints RegionFacts
+open Halo2 RegionFacts
 
 private theorem agree_of_nodup {body : RegionOperations F}
     (nodup : (body.flatMap fixedWrite).Nodup) : body.FixedAssignmentsAgree := by

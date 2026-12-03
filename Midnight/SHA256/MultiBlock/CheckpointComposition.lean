@@ -597,7 +597,7 @@ def bodyOperations (offset : Nat) : Operations F :=
     (blocksOperations offset ++ serializedOperations offset)))
 
 theorem bodyChecked (offset : Nat) :
-    Checked id (MultiBlock.CheckpointProgram.program MultiBlock.Preimage.privatePrograms) (beginCursor offset) (serialize7Output offset)
+    Checked id (MultiBlock.CheckpointProgram.program (MultiBlock.Preimage.privatePrograms 134)) (beginCursor offset) (serialize7Output offset)
       (serialize7After offset) (bodyOperations offset) := by
   unfold MultiBlock.CheckpointProgram.program bodyOperations
   refine checked_bind _ _ _ _ _ _ _ _ _ _ (inputChecked offset) ?_

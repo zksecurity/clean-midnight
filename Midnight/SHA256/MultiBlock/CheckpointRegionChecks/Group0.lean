@@ -6,6 +6,7 @@ open Halo2
 
 set_option Elab.async false
 set_option maxRecDepth 10000
+set_option cbv.maxSteps 1000000
 set_option maxHeartbeats 2000000
 multiblock_region_attributes
 

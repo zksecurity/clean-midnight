@@ -6,6 +6,7 @@ open Halo2 _root_.Midnight.SHA256.WitnessCircuit _root_.Midnight.SHA256.WitnessC
 
 set_option Elab.async false
 set_option maxRecDepth 10000
+set_option cbv.maxSteps 1000000
 attribute [local cbv_opaque] WitnessCircuit.blockFromBytes WitnessCircuit.constant
   BLS12_381.instFieldScalarField ZMod.instField ZMod.commRing
   Midnight.SHA256.activation Midnight.SHA256.byteRangeRows Midnight.SHA256.spreadRows

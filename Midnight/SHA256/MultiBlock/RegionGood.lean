@@ -321,7 +321,7 @@ theorem serialize (digest : Array WitnessCircuit.Cell) :
   unfold SHA256.Semantics.Digest.loop SHA256.Semantics.Digest.appendBytes
   bgood [wordToBytes]
 
-theorem assignBytes (input : Vector (WitgenIR F 1) 134) :
+theorem assignBytes {n : Nat} (input : Vector (WitgenIR F 1) n) :
     BGood (MultiBlock.WitnessCircuit.assignBytes input) := by
   unfold MultiBlock.WitnessCircuit.assignBytes; bgood
 
@@ -362,7 +362,7 @@ attribute [local irreducible] BGood WitnessCircuit.constant WitnessCircuit.const
   WitnessCircuit.constantWord WitnessCircuit.linearCombination WitnessCircuit.blockFromBytes
   MultiBlock.WitnessCircuit.compress MultiBlock.WitnessCircuit.pad
   MultiBlock.WitnessCircuit.assignBytes SHA256.Semantics.Digest.serialize in
-theorem body (input : Vector (WitgenIR F 1) 134) : BGood (MultiBlock.WitnessCircuit.body input) := by
+theorem body {n : Nat} (input : Vector (WitgenIR F 1) n) : BGood (MultiBlock.WitnessCircuit.body input) := by
   rw [MultiBlock.Body.source_body]
   refine BGood.bind (assignBytes input) fun bytes => ?_
   unfold MultiBlock.Body.suffix
@@ -377,11 +377,11 @@ theorem body (input : Vector (WitgenIR F 1) 134) : BGood (MultiBlock.WitnessCirc
   exact compress _ _
 
 attribute [local irreducible] MultiBlock.WitnessCircuit.body in
-/-- Every region of the 134-byte synthesis is good, at any offset. -/
-theorem synthesize_good (self : RegionIndex) :
-    ((MultiBlock.WitnessCircuit.synthesize MultiBlock.Preimage.privatePrograms).operations self).Forall
-      OpGood := by
+/-- Every region of the synthesis is good, at any length and offset. -/
+theorem synthesize_good (n : Nat) (self : RegionIndex) :
+    ((MultiBlock.WitnessCircuit.synthesize (MultiBlock.Preimage.privatePrograms n)).operations
+      self).Forall OpGood := by
   rw [MultiBlock.Preimage.synthesize_operations]
-  exact body MultiBlock.Preimage.privatePrograms [] self
+  exact body (MultiBlock.Preimage.privatePrograms n) [] self
 
 end Midnight.SHA256.MultiBlock.RegionGood

@@ -1628,28 +1628,28 @@ private theorem tables_readsAssigned (self : RegionIndex) (available : List Cell
     Operations.assignedFrom_loadTable_iff, Operations.assignedFrom_nil_iff]
 
 
-/-! ## The 134-byte body -/
+/-! ## The body at any length -/
 
-private theorem buildLawful_assignBytes_mb :
-    BuildLawful (fun _ => True) (fun a bytes => AllIn a bytes ∧ bytes.size = 134)
-      (MultiBlock.WitnessCircuit.assignBytes MultiBlock.Preimage.privatePrograms) := by
+private theorem buildLawful_assignBytes_mb (n : Nat) :
+    BuildLawful (fun _ => True) (fun a bytes => AllIn a bytes ∧ bytes.size = n)
+      (MultiBlock.WitnessCircuit.assignBytes (MultiBlock.Preimage.privatePrograms n)) := by
   unfold MultiBlock.WitnessCircuit.assignBytes
   let Inv (a : List Cell) (rem : List (WitgenIR F 1)) (bytes : Array WitnessCircuit.Cell) : Prop :=
-    AllIn a bytes ∧ bytes.size + rem.length = 134 ∧
+    AllIn a bytes ∧ bytes.size + rem.length = n ∧
     ∀ prog ∈ rem, ∃ e : FExpr F, prog = .ofFExpr e ∧ FExprSupported a e
   refine buildLawful_bind (Mid := fun a bytes => Inv a [] bytes) ?_
     (fun bytes => buildLawful_pure fun _ ⟨hall, hsz, _⟩ => ⟨hall, by simpa using hsz⟩)
-  refine buildLawful_forIn_array MultiBlock.Preimage.privatePrograms.toArray Inv
+  refine buildLawful_forIn_array (MultiBlock.Preimage.privatePrograms n).toArray Inv
     (fun _ _ => by
       refine ⟨allIn_empty _, by simp, ?_⟩
       intro prog hprog
       obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hprog
-      have hi24 : i < 134 := by simpa using hi
-      have hget : MultiBlock.Preimage.privatePrograms.toArray.toList[i] =
-          Witgen.WitgenIROver.ofFExpr (.hintGet Semantics.Preimage.hintKey 134 (.const 0) ⟨i, hi24⟩) := by
-        change MultiBlock.Preimage.privatePrograms[i] = _
+      have hi24 : i < n := by simpa using hi
+      have hget : (MultiBlock.Preimage.privatePrograms n).toArray.toList[i] =
+          Witgen.WitgenIROver.ofFExpr (.hintGet Semantics.Preimage.hintKey n (.const 0) ⟨i, hi24⟩) := by
+        change (MultiBlock.Preimage.privatePrograms n)[i] = _
         simp [MultiBlock.Preimage.privatePrograms]
-      exact ⟨.hintGet Semantics.Preimage.hintKey 134 (.const 0) ⟨i, hi24⟩, hget, fun _ hc => nomatch hc⟩)
+      exact ⟨.hintGet Semantics.Preimage.hintKey n (.const 0) ⟨i, hi24⟩, hget, fun _ hc => nomatch hc⟩)
     (fun program rest bytes => ?_)
     (fun _ _ h => h)
   have hInvMono : ∀ {a b}, (∀ c ∈ a, c ∈ b) → Inv a (program :: rest) bytes →
@@ -1689,8 +1689,8 @@ private theorem buildLawful_assignBytes_mb :
         by simp only [Array.size_push, List.length_cons] at hsz ⊢; omega,
         fun p hp => hrem p (List.mem_cons_of_mem _ hp)⟩
 
-private theorem buildLawful_pad_mb (bytes : Array WitnessCircuit.Cell) (hsz : bytes.size = 134) :
-    BuildLawful (fun a => AllIn a bytes) (fun a out => AllIn a out ∧ out.size = 192)
+private theorem buildLawful_pad_mb (n : Nat) (bytes : Array WitnessCircuit.Cell) (hsz : bytes.size = n) :
+    BuildLawful (fun a => AllIn a bytes) (fun a out => AllIn a out ∧ out.size = 64 * MultiBlock.Spec.blockCount n)
       (MultiBlock.WitnessCircuit.pad bytes) := by
   unfold MultiBlock.WitnessCircuit.pad
   refine buildLawful_bind
@@ -1702,13 +1702,17 @@ private theorem buildLawful_pad_mb (bytes : Array WitnessCircuit.Cell) (hsz : by
       (fun hsub ⟨hb, h1⟩ => ⟨allIn_mono hsub hb, hsub _ h1⟩))
       (fun _ h => ⟨h, trivial⟩) (fun _ _ h => h)) fun zero => ?_
   let Inv (a : List Cell) (rem : List Nat) (out : Array WitnessCircuit.Cell) : Prop :=
-    AllIn a out ∧ out.size + rem.length = 192
+    AllIn a out ∧ out.size + rem.length = 64 * MultiBlock.Spec.blockCount n
   refine buildLawful_bind (Mid := fun a out => Inv a [] out) ?_
     (fun out => buildLawful_pure fun _ ⟨hall, hs⟩ => ⟨hall, by simpa using hs⟩)
   refine buildLawful_forIn_array (MultiBlock.WitnessCircuit.lengthBytes (8 * bytes.size)) Inv
     (fun _ ⟨⟨hb, h1⟩, h0⟩ =>
       ⟨allIn_append (allIn_push hb h1) (allIn_replicate _ h0), by
-        simp [hsz, MultiBlock.WitnessCircuit.lengthBytes, MultiBlock.WitnessCircuit.zeroCount]⟩)
+        simp only [Array.size_append, Array.size_push, Array.size_replicate, hsz,
+          MultiBlock.WitnessCircuit.lengthBytes, MultiBlock.WitnessCircuit.zeroCount, MultiBlock.Spec.blockCount,
+          MultiBlock.Spec.zeroCount, List.length_cons, List.length_nil, Array.toList_map,
+          List.length_map]
+        omega⟩)
     (fun b rest out => ?_)
     (fun _ _ h => h)
   refine buildLawful_bind
@@ -1832,26 +1836,27 @@ private theorem allIn_extract {a : List Cell} {cells : Array WitnessCircuit.Cell
   simp only [Array.toList_extract, List.extract_eq_drop_take] at hc
   exact h c (List.mem_of_mem_drop (List.mem_of_mem_take hc))
 
-private theorem buildLawful_body_mb :
+private theorem buildLawful_body_mb (n : Nat) :
     BuildLawful (fun _ => True) (fun a out => AllIn a out)
-      (MultiBlock.WitnessCircuit.body MultiBlock.Preimage.privatePrograms) := by
+      (MultiBlock.WitnessCircuit.body (MultiBlock.Preimage.privatePrograms n)) := by
   unfold MultiBlock.WitnessCircuit.body
-  refine buildLawful_bind buildLawful_assignBytes_mb fun bytes => ?_
+  refine buildLawful_bind (buildLawful_assignBytes_mb n) fun bytes => ?_
   refine buildLawful_bind
     (buildLawful_weaken
       (buildLawful_frame buildLawful_initialState
-        (Frame := fun a => AllIn a bytes ∧ bytes.size = 134)
+        (Frame := fun a => AllIn a bytes ∧ bytes.size = n)
         (fun hsub ⟨hb, hs⟩ => ⟨allIn_mono hsub hb, hs⟩))
       (fun _ h => ⟨h, trivial⟩) (fun _ _ h => h)) fun initial => ?_
   refine buildLawful_bind
     (buildLawful_weaken
-      (buildLawful_dep (P := bytes.size = 134) fun hsz =>
-        buildLawful_frame (buildLawful_pad_mb bytes hsz)
+      (buildLawful_dep (P := bytes.size = n) fun hsz =>
+        buildLawful_frame (buildLawful_pad_mb n bytes hsz)
           (Frame := fun x => CompressionIn x initial) compressionIn_mono)
       (fun _ ⟨⟨hb, hsz⟩, hinit⟩ => ⟨⟨hinit, hb⟩, hsz⟩)
       (fun _ _ h => h)) fun padded => ?_
   let BlockInv (a : List Cell) (rem : List Nat) (state : Compression) : Prop :=
-    AllIn a padded ∧ padded.size = 192 ∧ CompressionIn a state ∧ ∀ b ∈ rem, b < 3
+    AllIn a padded ∧ padded.size = 64 * MultiBlock.Spec.blockCount n ∧ CompressionIn a state ∧
+      ∀ b ∈ rem, b < MultiBlock.Spec.blockCount n
   refine buildLawful_bind (Mid := fun a state => CompressionIn a state) ?_ fun state => ?_
   · refine buildLawful_forIn_range [:padded.size / 64] BlockInv
       (fun _ ⟨hinit, hp, hsz⟩ => ⟨hp, hsz, hinit, fun b hb => by
@@ -1904,35 +1909,35 @@ private theorem buildLawful_body_mb :
       fun bs => buildLawful_pure fun _ ⟨⟨hrem, hout⟩, hbs⟩ =>
         ⟨hrem, allIn_append hout hbs⟩
 
-/-- Every cell the 134-byte data path and its tables copy or read is assigned earlier in
+/-- Every cell the data path and its tables copy or read is assigned earlier in
 execution order, at any starting region. -/
-theorem consumed (self : RegionIndex) :
-    ((MultiBlock.WitnessCircuit.synthesize MultiBlock.Preimage.privatePrograms).operations self ++
+theorem consumed (n : Nat) (self : RegionIndex) :
+    ((MultiBlock.WitnessCircuit.synthesize (MultiBlock.Preimage.privatePrograms n)).operations self ++
       Semantics.Preimage.tables.operations
-        (self + ((MultiBlock.WitnessCircuit.synthesize MultiBlock.Preimage.privatePrograms).operations
+        (self + ((MultiBlock.WitnessCircuit.synthesize (MultiBlock.Preimage.privatePrograms n)).operations
           self).regionCount)).ConsumedCellsAssigned self [] := by
-  have hbody := buildLawful_body_mb [] self [] (fun _ h => nomatch h) trivial
+  have hbody := buildLawful_body_mb n [] self [] (fun _ h => nomatch h) trivial
   obtain ⟨hr, _, _, _⟩ := hbody
   rw [MultiBlock.Preimage.synthesize_operations]
   exact Operations.AssignedFrom.append hr (tables_readsAssigned _ _)
 
 /-- With the digest published from cells of the synthesis's output, before the tables. -/
-theorem consumed_published (self n : RegionIndex) (cells : Array WitnessCircuit.Cell)
+theorem consumed_published (n : Nat) (self m : RegionIndex) (cells : Array WitnessCircuit.Cell)
     (hcells : ∀ c ∈ cells.toList,
-      c ∈ ((MultiBlock.WitnessCircuit.synthesize MultiBlock.Preimage.privatePrograms).output self).toList) :
-    ((MultiBlock.WitnessCircuit.synthesize MultiBlock.Preimage.privatePrograms).operations self ++
-      ((Semantics.Preimage.expose cells).operations n ++
+      c ∈ ((MultiBlock.WitnessCircuit.synthesize (MultiBlock.Preimage.privatePrograms n)).output self).toList) :
+    ((MultiBlock.WitnessCircuit.synthesize (MultiBlock.Preimage.privatePrograms n)).operations self ++
+      ((Semantics.Preimage.expose cells).operations m ++
         Semantics.Preimage.tables.operations
-          (self + ((MultiBlock.WitnessCircuit.synthesize MultiBlock.Preimage.privatePrograms).operations
+          (self + ((MultiBlock.WitnessCircuit.synthesize (MultiBlock.Preimage.privatePrograms n)).operations
             self).regionCount))).ConsumedCellsAssigned self [] := by
-  have hbody := buildLawful_body_mb [] self [] (fun _ h => nomatch h) trivial
+  have hbody := buildLawful_body_mb n [] self [] (fun _ h => nomatch h) trivial
   obtain ⟨hr, _, _, hout⟩ := hbody
   rw [MultiBlock.Preimage.synthesize_operations]
   refine Operations.AssignedFrom.append hr ?_
-  have hexpose : ∀ m, (Semantics.Preimage.expose cells).operations n =
-      (Semantics.Preimage.expose cells).operations m := by
-    intro m; rw [Semantics.Preimage.expose_operations, Semantics.Preimage.expose_operations]
-  rw [hexpose (self + ((MultiBlock.WitnessCircuit.body MultiBlock.Preimage.privatePrograms [] ).operations
+  have hexpose : ∀ k, (Semantics.Preimage.expose cells).operations m =
+      (Semantics.Preimage.expose cells).operations k := by
+    intro k; rw [Semantics.Preimage.expose_operations, Semantics.Preimage.expose_operations]
+  rw [hexpose (self + ((MultiBlock.WitnessCircuit.body (MultiBlock.Preimage.privatePrograms n) [] ).operations
     self).regionCount)]
   refine Operations.AssignedFrom.append ?_ ?_
   · refine expose_readsAssigned _ _ _ fun c hc => ?_

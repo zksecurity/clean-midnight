@@ -6,6 +6,7 @@ open Midnight.Math.FloorPlanner
 
 set_option Elab.async false
 set_option maxRecDepth 10000
+set_option cbv.maxSteps 1000000
 multiblock_shape_attributes
 
 theorem b0round57Shapes_eq (offset : Nat) :

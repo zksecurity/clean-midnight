@@ -4,7 +4,7 @@ import Midnight.SHA256.MultiBlock.Compress
 import Midnight.SHA256.MultiBlock.Spec
 import Midnight.SHA256.Semantics.BodyInput
 
-/-! The 134-byte body: the input regions, the IV, the padding, the block loop and the digest
+/-! The body at any message length: the input regions, the IV, the padding, the block loop and the digest
 serialisation. Each block is `Compress.compress_sound` from the previous chaining state, so the
 loop computes Clean's `foldl compressBlock H0` over the padded blocks. -/
 namespace Midnight.SHA256.MultiBlock.Body
@@ -216,58 +216,81 @@ theorem blocks_complete (indices : List Nat) (hb : ∀ b ∈ indices, 64 * b + 6
 
 end Complete
 
-/-! ## The 134-byte suffix -/
+/-! ## The suffix at any length -/
 
 /-- The input cells hold the message. -/
-def InputRep (env : Placed Environment F) (cells : Array Cell) (message : Spec.Message) : Prop :=
+def InputRep {n : Nat} (env : Placed Environment F) (cells : Array Cell) (message : Spec.Message n) :
+    Prop :=
   Spec.Bytes message ∧ cells.map (cellValue env.place env.env) = message.toArray
 
-theorem InputRep.size {env : Placed Environment F} {cells : Array Cell} {message : Spec.Message}
-    (rep : InputRep env cells message) : cells.size = 134 := by
+theorem InputRep.size {n : Nat} {env : Placed Environment F} {cells : Array Cell}
+    {message : Spec.Message n} (rep : InputRep env cells message) : cells.size = n := by
   have h := congrArg Array.size rep.2
   simpa using h
 
-theorem paddedBytes_bytes (message : Spec.Message) (bytes : Spec.Bytes message) :
+theorem paddedBytes_bytes {n : Nat} (message : Spec.Message n) (bytes : Spec.Bytes message) :
     ∀ x ∈ Spec.paddedBytes message, x < 256 := by
   intro x member
-  simp only [Spec.paddedBytes, List.mem_append, List.mem_cons, List.mem_replicate,
+  simp only [Spec.paddedBytes, Spec.lengthBytes, List.mem_append, List.mem_cons, List.mem_replicate,
     List.not_mem_nil, or_false] at member
   rcases member with ((member | rfl) | ⟨_, rfl⟩) | member
   · obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp member
     simpa using bytes ⟨i, by simpa using hi⟩
   · decide
   · decide
-  · rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+  · rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact Nat.mod_lt _ (by decide)
 
-theorem padded_rep (env : Placed Environment F) {bytes padded : Array Cell}
-    {message : Spec.Message} (rep : InputRep env bytes message)
+private theorem val_byte (x : Nat) (h : x < 256) : (x : F).val = x := by
+  rw [ZMod.val_natCast, Nat.mod_eq_of_lt (h.trans (by norm_num [BLS12_381.scalarFieldSize]))]
+
+/-- Rust's padding, read back as bytes, is Clean's. -/
+theorem paddedFields_values (bytes : Array F) :
+    ((Padding.paddedFields bytes).map ZMod.val).toList =
+      (bytes.map ZMod.val).toList ++ [128] ++ List.replicate (Spec.zeroCount bytes.size) 0 ++
+        Spec.lengthBytes bytes.size := by
+  have zeros : MultiBlock.WitnessCircuit.zeroCount (8 * bytes.size) = Spec.zeroCount bytes.size := by
+    unfold MultiBlock.WitnessCircuit.zeroCount Spec.zeroCount
+    omega
+  have length : (((MultiBlock.WitnessCircuit.lengthBytes (8 * bytes.size)).map
+      (fun n : Nat => (n : F))).map ZMod.val).toList = Spec.lengthBytes bytes.size := by
+    rw [Nat.mul_comm 8 bytes.size]
+    simp only [MultiBlock.WitnessCircuit.lengthBytes, Spec.lengthBytes, List.map_toArray,
+      List.map_cons, List.map_nil, List.toList_toArray, Nat.pow_zero, Nat.div_one]
+    simp only [val_byte _ (Nat.mod_lt _ (by decide : 256 > 0))]
+  have h128 : (128 : F).val = 128 := val_byte 128 (by decide)
+  simp only [Padding.paddedFields, Array.map_append, Array.map_push, Array.map_replicate,
+    Array.toList_append, Array.toList_push, Array.toList_replicate, ZMod.val_zero, h128, zeros,
+    length]
+
+theorem padded_rep {n : Nat} (env : Placed Environment F) {bytes padded : Array Cell}
+    {message : Spec.Message n} (rep : InputRep env bytes message)
     (value : Block.readArray env padded = Padding.paddedFields (Block.readArray env bytes)) :
     PaddedRep env padded (Spec.paddedBytes message) := by
   refine ⟨?_, paddedBytes_bytes message rep.1⟩
-  have hsize : (Block.readArray env bytes).size = 134 := by simpa [Block.readArray] using rep.size
-  rw [Padding.paddedFields_134 _ hsize] at value
+  have hsize : (Block.readArray env bytes).size = n := by simpa [Block.readArray] using rep.size
   have hv := congrArg (fun values : Array F => (values.map ZMod.val).toList) value
+  simp only [paddedFields_values, hsize] at hv
   have hm : (Block.readArray env bytes).map ZMod.val = message.toArray := by
     rw [← rep.2]
     simp [Block.readArray, Function.comp_def, cellValue, Block.read]
-  have h0 : (0 : F).val = 0 := ZMod.val_zero
-  have length : (#[0, 0, 0, 0, 0, 0, 4, 48] : Array F).map ZMod.val = #[0, 0, 0, 0, 0, 0, 4, 48] := by
-    decide +kernel
-  have h128 : (128 : F).val = 128 := by decide +kernel
-  simp only [Array.map_append, Array.map_push, hm, Array.map_replicate, h0, length, h128,
-    Array.toList_append, Array.toList_push, Array.toList_replicate, Vector.toList_toArray] at hv
+  rw [hm] at hv
   simp only [Block.readArray, Array.map_map, Function.comp_def] at hv
   have unfold : cellValue env.place env.env = fun x => (x.eval env.place env.env).val := rfl
-  simpa [Spec.paddedBytes, unfold, Block.read] using hv
+  simpa [Spec.paddedBytes, unfold, Block.read, Vector.toList] using hv
 
-theorem paddedBytes_length (message : Spec.Message) : (Spec.paddedBytes message).length = 192 := by
-  simp [Spec.paddedBytes]
+theorem blocks_eq {n : Nat} (message : Spec.Message n) :
+    (List.range (Spec.blockCount n)).map (blockOf (Spec.paddedBytes message)) =
+      Spec.blocks message := rfl
 
-theorem blocks_eq (message : Spec.Message) :
-    (List.range 3).map (blockOf (Spec.paddedBytes message)) = Spec.blocks message := rfl
+private theorem block_fits {n : Nat} (message : Spec.Message n) :
+    ∀ b ∈ List.range (Spec.blockCount n), 64 * b + 64 ≤ (Spec.paddedBytes message).length := by
+  intro b member
+  rw [List.mem_range] at member
+  rw [Spec.paddedBytes_length]
+  omega
 
-theorem suffix_sound (env : Placed Environment F) (range : Range.ByteTable env.env)
-    (spread : Gates.SpreadTable env.env) (bytes : Array Cell) (message : Spec.Message)
+theorem suffix_sound {n : Nat} (env : Placed Environment F) (range : Range.ByteTable env.env)
+    (spread : Gates.SpreadTable env.env) (bytes : Array Cell) (message : Spec.Message n)
     (rep : InputRep env bytes message) :
     Sound env (suffix bytes)
       (fun output => Digest.values env output = (Spec.digest message).toArray) := by
@@ -280,10 +303,11 @@ theorem suffix_sound (env : Placed Environment F) (range : Range.ByteTable env.e
     obtain ⟨value, nextCache⟩ := Padding.pad_sound bytes cache self env valid satisfied
     exact ⟨padded_rep env rep value, nextCache⟩
   intro padded paddedRep
-  have count : padded.size / 64 = 3 := by rw [paddedRep.size, paddedBytes_length]
+  have count : padded.size / 64 = Spec.blockCount n := by
+    rw [paddedRep.size, Spec.paddedBytes_length]; omega
   rw [count]
-  apply sound_bind (blocks_lawful _ _ _) (blocks_sound env spread paddedRep (List.range 3)
-    (by intro b member; simp at member; rw [paddedBytes_length]; omega) initial _ initialRep)
+  apply sound_bind (blocks_lawful _ _ _) (blocks_sound env spread paddedRep _
+    (block_fits message) initial _ initialRep)
   intro final finalRep
   rw [blocks_eq, ← Spec.hashWords_eq_fold] at finalRep
   intro cache self valid satisfied
@@ -291,10 +315,10 @@ theorem suffix_sound (env : Placed Environment F) (range : Range.ByteTable env.e
     finalRep.plainValues finalRep.bounded cache self satisfied
   exact ⟨value, cacheEq.symm ▸ valid⟩
 
-theorem suffix_complete (env : Placed ProverEnvironment F)
+theorem suffix_complete {n : Nat} (env : Placed ProverEnvironment F)
     (range : Range.ByteTable env.env.toEnvironment)
     (spread : Gates.SpreadTable env.env.toEnvironment) (bytes : Array Cell)
-    (message : Spec.Message) (rep : InputRep env.toEnvironment bytes message) :
+    (message : Spec.Message n) (rep : InputRep env.toEnvironment bytes message) :
     Complete env (suffix bytes)
       (fun output => Digest.values env.toEnvironment output = (Spec.digest message).toArray) := by
   unfold suffix
@@ -306,10 +330,11 @@ theorem suffix_complete (env : Placed ProverEnvironment F)
     obtain ⟨hc, value, nextCache⟩ := Padding.pad_complete bytes cache self env valid witnesses
     exact ⟨hc, padded_rep env.toEnvironment rep value, nextCache⟩
   intro padded paddedRep
-  have count : padded.size / 64 = 3 := by rw [paddedRep.size, paddedBytes_length]
+  have count : padded.size / 64 = Spec.blockCount n := by
+    rw [paddedRep.size, Spec.paddedBytes_length]; omega
   rw [count]
-  apply complete_bind (blocks_lawful _ _ _) (blocks_complete env spread paddedRep (List.range 3)
-    (by intro b member; simp at member; rw [paddedBytes_length]; omega) initial _ initialRep)
+  apply complete_bind (blocks_lawful _ _ _) (blocks_complete env spread paddedRep _
+    (block_fits message) initial _ initialRep)
   intro final finalRep
   rw [blocks_eq, ← Spec.hashWords_eq_fold] at finalRep
   intro cache self valid witnesses
@@ -320,11 +345,11 @@ theorem suffix_complete (env : Placed ProverEnvironment F)
 /-! ## The body -/
 
 /-- The message from the cells the input regions return. -/
-def extractMessage (env : Placed Environment F) (cells : Array Cell) : Spec.Message :=
-  Vector.mapFinRange 134 fun i => cellValue env.place env.env cells[i.val]!
+def extractMessage (n : Nat) (env : Placed Environment F) (cells : Array Cell) : Spec.Message n :=
+  Vector.mapFinRange n fun i => cellValue env.place env.env cells[i.val]!
 
-theorem extract_rep (env : Placed Environment F) (cells : Array Cell) (size : cells.size = 134)
-    (bytes : Block.ByteInputs env cells) : InputRep env cells (extractMessage env cells) := by
+theorem extract_rep {n : Nat} (env : Placed Environment F) (cells : Array Cell) (size : cells.size = n)
+    (bytes : Block.ByteInputs env cells) : InputRep env cells (extractMessage n env cells) := by
   refine ⟨fun i => ?_, ?_⟩
   · simp only [extractMessage, Vector.getElem_mapFinRange, Fin.getElem_fin]
     rw [getElem!_pos cells i.val (by omega)]
@@ -334,9 +359,9 @@ theorem extract_rep (env : Placed Environment F) (cells : Array Cell) (size : ce
     · intro i hi _
       simp [extractMessage, Vector.getElem_mapFinRange, getElem!_pos cells i (by simpa using hi)]
 
-theorem inputRep_extract {env : Placed Environment F} {cells : Array Cell}
-    {message : Spec.Message} (rep : InputRep env cells message) :
-    extractMessage env cells = message := by
+theorem inputRep_extract {n : Nat} {env : Placed Environment F} {cells : Array Cell}
+    {message : Spec.Message n} (rep : InputRep env cells message) :
+    extractMessage n env cells = message := by
   apply Vector.ext
   intro i hi
   have h := congrArg (fun values : Array Nat => values[i]!) rep.2
@@ -345,11 +370,11 @@ theorem inputRep_extract {env : Placed Environment F} {cells : Array Cell}
   simpa [extractMessage, Vector.getElem_mapFinRange, getElem!_pos cells i hc] using h
 
 /-- The message the body's input regions hold, at the actual region index and cache. -/
-def extractedMessage (input : Vector (WitgenIR F 1) 134) (cache : Cache) (self : RegionIndex)
-    (env : Placed Environment F) : Spec.Message :=
-  extractMessage env ((MultiBlock.WitnessCircuit.assignBytes input cache).output self).1
+def extractedMessage {n : Nat} (input : Vector (WitgenIR F 1) n) (cache : Cache) (self : RegionIndex)
+    (env : Placed Environment F) : Spec.Message n :=
+  extractMessage n env ((MultiBlock.WitnessCircuit.assignBytes input cache).output self).1
 
-theorem body_sound (input : Vector (WitgenIR F 1) 134) (cache : Cache) (self : RegionIndex)
+theorem body_sound {n : Nat} (input : Vector (WitgenIR F 1) n) (cache : Cache) (self : RegionIndex)
     (env : Placed Environment F) (range : Range.ByteTable env.env)
     (spread : Gates.SpreadTable env.env) (cacheValid : Linear.CacheMeaning env cache)
     (satisfied : Constraints env.place env.env
@@ -371,11 +396,11 @@ theorem body_sound (input : Vector (WitgenIR F 1) 134) (cache : Cache) (self : R
   exact ⟨rep.1, value, finalCache⟩
 
 /-- The prover's message: the input programs' values. -/
-def honestMessage (input : Vector (WitgenIR F 1) 134) (env : Placed ProverEnvironment F) :
-    Spec.Message :=
+def honestMessage {n : Nat} (input : Vector (WitgenIR F 1) n) (env : Placed ProverEnvironment F) :
+    Spec.Message n :=
   input.map fun program => (program.eval env)[0].val
 
-theorem assignBytes_complete (input : Vector (WitgenIR F 1) 134) (env : Placed ProverEnvironment F)
+theorem assignBytes_complete {n : Nat} (input : Vector (WitgenIR F 1) n) (env : Placed ProverEnvironment F)
     (table : Range.ByteTable env.env.toEnvironment)
     (honest : Semantics.Inputs.HonestBytes env input.toList) :
     Complete env (MultiBlock.WitnessCircuit.assignBytes input)
@@ -391,7 +416,7 @@ theorem assignBytes_complete (input : Vector (WitgenIR F 1) 134) (env : Placed P
     simpa only [Block.readArray, honestMessage, Vector.toArray_map, Array.map_map,
       Function.comp_def, cellValue, Block.read, StateT.run] using h
 
-theorem body_complete (input : Vector (WitgenIR F 1) 134) (env : Placed ProverEnvironment F)
+theorem body_complete {n : Nat} (input : Vector (WitgenIR F 1) n) (env : Placed ProverEnvironment F)
     (range : Range.ByteTable env.env.toEnvironment)
     (spread : Gates.SpreadTable env.env.toEnvironment)
     (honest : Semantics.Inputs.HonestBytes env input.toList) :

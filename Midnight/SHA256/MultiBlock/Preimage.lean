@@ -1,7 +1,7 @@
 import Midnight.SHA256.MultiBlock.Body
 import Midnight.SHA256.Semantics.Preimage
 
-/-! The 134-byte preimage circuit: the body over 134 hint bytes, the public digest copies on
+/-! The preimage circuit at any message length `n`: the body over `n` hint bytes, the public digest copies on
 instance column 1 and the tables. Its own table loads give the lookup meanings, as at 24 bytes. -/
 namespace Midnight.SHA256.MultiBlock.Preimage
 open Halo2 hiding Cell
@@ -10,34 +10,36 @@ open Semantics Semantics.Preimage
 
 abbrev Cell := WitnessCircuit.Cell
 
+variable {n : Nat}
+
 attribute [local irreducible] MultiBlock.WitnessCircuit.body MultiBlock.WitnessCircuit.synthesize
   MultiBlock.WitnessCircuit.assignBytes Spec.digest
 
 /-! ## The hint -/
 
-/-- The 134 message bytes, one hint row under the 24-byte circuit's key. -/
-def privatePrograms : Vector (WitgenIR F 1) 134 :=
-  Vector.ofFn fun i : Fin 134 => .ofFExpr (.hintGet hintKey 134 (.const 0) i)
+/-- The `n` message bytes, one hint row under the 24-byte circuit's key. -/
+def privatePrograms (n : Nat) : Vector (WitgenIR F 1) n :=
+  Vector.ofFn fun i : Fin n => .ofFExpr (.hintGet hintKey n (.const 0) i)
 
-def hintFields (hint : ProverHint F) : Vector F 134 :=
-  (hint hintKey 134)[0]?.getD default
+def hintFields (n : Nat) (hint : ProverHint F) : Vector F n :=
+  (hint hintKey n)[0]?.getD default
 
-def hintMessage (hint : ProverHint F) : Spec.Message :=
-  (hintFields hint).map ZMod.val
+def hintMessage (n : Nat) (hint : ProverHint F) : Spec.Message n :=
+  (hintFields n hint).map ZMod.val
 
-theorem privatePrograms_eval (env : Placed ProverEnvironment F) (i : Fin 134) :
-    ((privatePrograms[i]).eval env)[0] = (hintFields env.env.hint)[i] := by
+theorem privatePrograms_eval (env : Placed ProverEnvironment F) (i : Fin n) :
+    (((privatePrograms n)[i]).eval env)[0] = (hintFields n env.env.hint)[i] := by
   simp only [privatePrograms, Fin.getElem_fin, Vector.getElem_ofFn]
   rw [eval_ofFExpr_zero]
   rfl
 
 theorem privatePrograms_honest (env : Placed ProverEnvironment F)
-    (bytes : Spec.Bytes (hintMessage env.env.hint)) :
-    Semantics.Inputs.HonestBytes env privatePrograms.toList := by
+    (bytes : Spec.Bytes (hintMessage n env.env.hint)) :
+    Semantics.Inputs.HonestBytes env (privatePrograms n).toList := by
   intro program member
   obtain ⟨i, hi, eq⟩ := List.mem_iff_getElem.mp member
-  have bound : i < 134 := by simpa using hi
-  have eq' : privatePrograms[i] = program := by simpa using eq
+  have bound : i < n := by simpa using hi
+  have eq' : (privatePrograms n)[i] = program := by simpa using eq
   rw [← eq']
   have value := privatePrograms_eval env ⟨i, bound⟩
   simp only [Fin.getElem_fin] at value
@@ -45,7 +47,7 @@ theorem privatePrograms_honest (env : Placed ProverEnvironment F)
   simpa only [hintMessage, Vector.getElem_map, Fin.getElem_fin] using bytes ⟨i, bound⟩
 
 theorem honestMessage_eq (env : Placed ProverEnvironment F) :
-    Body.honestMessage privatePrograms env = hintMessage env.env.hint := by
+    Body.honestMessage (privatePrograms n) env = hintMessage n env.env.hint := by
   apply Vector.ext
   intro i hi
   simp only [Body.honestMessage, hintMessage, Vector.getElem_map]
@@ -76,7 +78,7 @@ private theorem finish_source (source : Circuit F (Array Cell)) :
   unfold Semantics.Preimage.finish expose tables
   simp only [circuit_bind_assoc, circuit_pure_bind]
 
-theorem preimage_source (input : Vector (WitgenIR F 1) 134) :
+theorem preimage_source (input : Vector (WitgenIR F 1) n) :
     MultiBlock.WitnessCircuit.preimageCircuit input = (do
       let outputs ← MultiBlock.WitnessCircuit.synthesize input
       Semantics.Preimage.finish outputs) :=
@@ -89,25 +91,25 @@ private theorem returnFirst_operations {α β : Type} (program : Circuit F (α �
   change _ ++ [] = _
   exact List.append_nil _
 
-theorem synthesize_operations (input : Vector (WitgenIR F 1) 134) (self : RegionIndex) :
+theorem synthesize_operations (input : Vector (WitgenIR F 1) n) (self : RegionIndex) :
     (MultiBlock.WitnessCircuit.synthesize input).operations self =
       (MultiBlock.WitnessCircuit.body input []).operations self := by
   unfold MultiBlock.WitnessCircuit.synthesize
   exact returnFirst_operations (MultiBlock.WitnessCircuit.body input []) self
 
-theorem synthesize_output (input : Vector (WitgenIR F 1) 134) (self : RegionIndex) :
+theorem synthesize_output (input : Vector (WitgenIR F 1) n) (self : RegionIndex) :
     (MultiBlock.WitnessCircuit.synthesize input).output self =
       ((MultiBlock.WitnessCircuit.body input []).output self).1 := by
   unfold MultiBlock.WitnessCircuit.synthesize
   rfl
 
-theorem synthesize_next (input : Vector (WitgenIR F 1) 134) (self : RegionIndex) :
+theorem synthesize_next (input : Vector (WitgenIR F 1) n) (self : RegionIndex) :
     (MultiBlock.WitnessCircuit.synthesize input).nextRegionIndex self =
       (MultiBlock.WitnessCircuit.body input []).nextRegionIndex self := by
   unfold MultiBlock.WitnessCircuit.synthesize
   rfl
 
-theorem synthesize_lawful (input : Vector (WitgenIR F 1) 134) (self : RegionIndex) :
+theorem synthesize_lawful (input : Vector (WitgenIR F 1) n) (self : RegionIndex) :
     (MultiBlock.WitnessCircuit.synthesize input).nextRegionIndex self =
       self + ((MultiBlock.WitnessCircuit.synthesize input).operations self).regionCount := by
   rw [synthesize_next, synthesize_operations]
@@ -117,13 +119,13 @@ private theorem bindFinish_output (program : Circuit F (Array Cell)) (self : Reg
     (do let outputs ← program; Semantics.Preimage.finish outputs).output self =
       program.output self := rfl
 
-theorem preimage_output (input : Vector (WitgenIR F 1) 134) (self : RegionIndex) :
+theorem preimage_output (input : Vector (WitgenIR F 1) n) (self : RegionIndex) :
     (MultiBlock.WitnessCircuit.preimageCircuit input).output self =
       (MultiBlock.WitnessCircuit.synthesize input).output self := by
   rw [preimage_source]
   exact bindFinish_output (MultiBlock.WitnessCircuit.synthesize input) self
 
-theorem preimage_constraints (input : Vector (WitgenIR F 1) 134)
+theorem preimage_constraints (input : Vector (WitgenIR F 1) n)
     (env : Placed Environment F) (self : RegionIndex) :
     Constraints env.place env.env
         ((MultiBlock.WitnessCircuit.preimageCircuit input).operations self) self ↔
@@ -141,7 +143,7 @@ theorem preimage_constraints (input : Vector (WitgenIR F 1) 134)
         ((MultiBlock.WitnessCircuit.synthesize input).nextRegionIndex self)) self ↔ _
   rw [constraints_append, ← synthesize_lawful input self, finish_constraints, synthesize_operations]
 
-theorem preimage_witnesses (input : Vector (WitgenIR F 1) 134)
+theorem preimage_witnesses (input : Vector (WitgenIR F 1) n)
     (env : Placed ProverEnvironment F) (self : RegionIndex) :
     ExtendsWitnesses env.place env.env
         ((MultiBlock.WitnessCircuit.preimageCircuit input).operations self) self ↔
@@ -160,14 +162,14 @@ theorem preimage_witnesses (input : Vector (WitgenIR F 1) 134)
 
 /-! ## Soundness and completeness -/
 
-/-- The circuit with its 134 input recipes fixed to hint reads. -/
-def circuit : Circuit F (Array Cell) := MultiBlock.WitnessCircuit.preimageCircuit privatePrograms
+/-- The circuit with its `n` input recipes fixed to hint reads. -/
+def circuit (n : Nat) : Circuit F (Array Cell) := MultiBlock.WitnessCircuit.preimageCircuit (privatePrograms n)
 
 /-- The message the input regions hold. No hint is read. -/
-def extractedMessage (self : RegionIndex) (env : Placed Environment F) : Spec.Message :=
-  Body.extractedMessage privatePrograms [] self env
+def extractedMessage (n : Nat) (self : RegionIndex) (env : Placed Environment F) : Spec.Message n :=
+  Body.extractedMessage (privatePrograms n) [] self env
 
-private theorem public_of_output (outputs : Array Cell) (message : Spec.Message)
+private theorem public_of_output (outputs : Array Cell) (message : Spec.Message n)
     (env : Placed Environment F)
     (value : Digest.values env outputs = (Spec.digest message).toArray)
     (copies : ∀ i, i < outputs.size → outputs[i]!.eval env.place env.env = env.env.inst ⟨1⟩ i) :
@@ -188,7 +190,7 @@ private theorem public_of_output (outputs : Array Cell) (message : Spec.Message)
   simpa only [publicDigest, Vector.getElem_ofFn, PrepareCircuit.cellValue, copy,
     Vector.getElem_toArray] using valueAt
 
-private theorem copies_of_output (outputs : Array Cell) (message : Spec.Message)
+private theorem copies_of_output (outputs : Array Cell) (message : Spec.Message n)
     (env : Placed Environment F) (value : Digest.values env outputs = (Spec.digest message).toArray)
     (claim : publicDigest env.env = Spec.digest message) :
     ∀ i, i < outputs.size → outputs[i]!.eval env.place env.env = env.env.inst ⟨1⟩ i := by
@@ -210,20 +212,20 @@ private theorem copies_of_output (outputs : Array Cell) (message : Spec.Message)
 /-- The circuit holds only if instance column 1 carries the SHA-256 of the bytes its input
 regions hold, and its output cells carry that digest. -/
 theorem sound (self : RegionIndex) (env : Placed Environment F) (capacity : Capacity env.env)
-    (satisfied : Constraints env.place env.env (circuit.operations self) self) :
-    Spec.Bytes (extractedMessage self env) ∧
-      publicDigest env.env = Spec.digest (extractedMessage self env) ∧
-      Digest.values env (circuit.output self) = (Spec.digest (extractedMessage self env)).toArray := by
-  have parts := (preimage_constraints privatePrograms env self).mp satisfied
+    (satisfied : Constraints env.place env.env ((circuit n).operations self) self) :
+    Spec.Bytes (extractedMessage n self env) ∧
+      publicDigest env.env = Spec.digest (extractedMessage n self env) ∧
+      Digest.values env ((circuit n).output self) = (Spec.digest (extractedMessage n self env)).toArray := by
+  have parts := (preimage_constraints (privatePrograms n) env self).mp satisfied
   obtain ⟨range, spread⟩ := tables_sound _ env capacity parts.2.2
-  obtain ⟨bytes, value, _⟩ := Body.body_sound privatePrograms [] self env range spread
+  obtain ⟨bytes, value, _⟩ := Body.body_sound (privatePrograms n) [] self env range spread
     (Linear.cacheMeaning_nil env) parts.1
-  have result : Digest.values env ((MultiBlock.WitnessCircuit.synthesize privatePrograms).output self) =
-      (Spec.digest (extractedMessage self env)).toArray := by
+  have result : Digest.values env ((MultiBlock.WitnessCircuit.synthesize (privatePrograms n)).output self) =
+      (Spec.digest (extractedMessage n self env)).toArray := by
     rw [synthesize_output]
     exact value
   refine ⟨bytes, public_of_output _ _ env result parts.2.1, ?_⟩
-  change Digest.values env ((MultiBlock.WitnessCircuit.preimageCircuit privatePrograms).output self) = _
+  change Digest.values env ((MultiBlock.WitnessCircuit.preimageCircuit (privatePrograms n)).output self) = _
   rw [preimage_output]
   exact result
 
@@ -231,63 +233,63 @@ theorem sound (self : RegionIndex) (env : Placed Environment F) (capacity : Capa
 satisfies the circuit and its output cells carry the digest. -/
 theorem complete (self : RegionIndex) (env : Placed ProverEnvironment F)
     (capacity : Capacity env.env.toEnvironment)
-    (bytes : Spec.Bytes (hintMessage env.env.hint))
-    (claim : publicDigest env.env.toEnvironment = Spec.digest (hintMessage env.env.hint))
-    (witnesses : ExtendsWitnesses env.place env.env (circuit.operations self) self) :
-    Constraints env.place env.env.toEnvironment (circuit.operations self) self ∧
-      Digest.values env.toEnvironment (circuit.output self) =
-        (Spec.digest (hintMessage env.env.hint)).toArray := by
-  have parts := (preimage_witnesses privatePrograms env self).mp witnesses
+    (bytes : Spec.Bytes (hintMessage n env.env.hint))
+    (claim : publicDigest env.env.toEnvironment = Spec.digest (hintMessage n env.env.hint))
+    (witnesses : ExtendsWitnesses env.place env.env ((circuit n).operations self) self) :
+    Constraints env.place env.env.toEnvironment ((circuit n).operations self) self ∧
+      Digest.values env.toEnvironment ((circuit n).output self) =
+        (Spec.digest (hintMessage n env.env.hint)).toArray := by
+  have parts := (preimage_witnesses (privatePrograms n) env self).mp witnesses
   have loaded := tables_complete _ env parts.2
   obtain ⟨range, spread⟩ := tables_sound _ env.toEnvironment capacity loaded
-  obtain ⟨satisfied, value, _⟩ := Body.body_complete privatePrograms env range spread
+  obtain ⟨satisfied, value, _⟩ := Body.body_complete (privatePrograms n) env range spread
     (privatePrograms_honest env bytes) [] self (Linear.cacheMeaning_nil _) parts.1
   rw [honestMessage_eq] at value
   have result : Digest.values env.toEnvironment
-      ((MultiBlock.WitnessCircuit.synthesize privatePrograms).output self) =
-      (Spec.digest (hintMessage env.env.hint)).toArray := by
+      ((MultiBlock.WitnessCircuit.synthesize (privatePrograms n)).output self) =
+      (Spec.digest (hintMessage n env.env.hint)).toArray := by
     rw [synthesize_output]
     exact value
-  refine ⟨(preimage_constraints privatePrograms env.toEnvironment self).mpr
+  refine ⟨(preimage_constraints (privatePrograms n) env.toEnvironment self).mpr
     ⟨satisfied, copies_of_output _ _ _ result claim, loaded⟩, ?_⟩
   change Digest.values env.toEnvironment
-    ((MultiBlock.WitnessCircuit.preimageCircuit privatePrograms).output self) = _
+    ((MultiBlock.WitnessCircuit.preimageCircuit (privatePrograms n)).output self) = _
   rw [preimage_output]
   exact result
 
 /-- Under the honest witness the input regions hold the hint's message. Proved, not assumed. -/
 theorem extractedMessage_honest (self : RegionIndex) (env : Placed ProverEnvironment F)
     (capacity : Capacity env.env.toEnvironment)
-    (bytes : Spec.Bytes (hintMessage env.env.hint))
-    (witnesses : ExtendsWitnesses env.place env.env (circuit.operations self) self) :
-    extractedMessage self env.toEnvironment = hintMessage env.env.hint := by
-  have parts := (preimage_witnesses privatePrograms env self).mp witnesses
+    (bytes : Spec.Bytes (hintMessage n env.env.hint))
+    (witnesses : ExtendsWitnesses env.place env.env ((circuit n).operations self) self) :
+    extractedMessage n self env.toEnvironment = hintMessage n env.env.hint := by
+  have parts := (preimage_witnesses (privatePrograms n) env self).mp witnesses
   have loaded := tables_complete _ env parts.2
   have range := (tables_sound _ env.toEnvironment capacity loaded).1
   have before := parts.1
   rw [Body.source_body,
-    WitnessBuild.bind_extendsWitnesses _ _ (Inputs.assignBytes_lawful privatePrograms)] at before
-  obtain ⟨_, rep, _⟩ := Body.assignBytes_complete privatePrograms env range
+    WitnessBuild.bind_extendsWitnesses _ _ (Inputs.assignBytes_lawful (privatePrograms n))] at before
+  obtain ⟨_, rep, _⟩ := Body.assignBytes_complete (privatePrograms n) env range
     (privatePrograms_honest env bytes) [] self (Linear.cacheMeaning_nil _) before.1
   exact (Body.inputRep_extract rep).trans (honestMessage_eq env)
 
 /-- Byte `i` sits in region `self + i`, advice column 1, row 0. -/
 theorem extractedMessage_cells (self : RegionIndex) (env : Placed Environment F) :
-    extractedMessage self env = Vector.ofFn fun i : Fin 134 =>
+    extractedMessage n self env = Vector.ofFn fun i : Fin n =>
       ((AssignedCell.of (self + i.val) 0 (⟨1⟩ : Column .advice)).eval env.place env.env).val := by
   apply Vector.ext
   intro i hi
   simp only [extractedMessage, Body.extractedMessage, Body.extractMessage,
     Vector.getElem_mapFinRange, Vector.getElem_ofFn, PrepareCircuit.cellValue]
-  rw [Inputs.assignBytes_cell privatePrograms [] self ⟨i, hi⟩]
+  rw [Inputs.assignBytes_cell (privatePrograms n) [] self ⟨i, hi⟩]
 
-/-- A 134-byte message as the hint; every other query returns no row. -/
-def hintFor (message : Spec.Message) : ProverHint F := fun key count =>
-  if key = hintKey ∧ count = 134 then
+/-- A message as the hint; every other query returns no row. -/
+def hintFor (message : Spec.Message n) : ProverHint F := fun key count =>
+  if key = hintKey ∧ count = n then
     #[Vector.ofFn fun i => (message.toArray[i.val]! : F)] else #[]
 
-theorem hintFor_message (message : Spec.Message) (bytes : Spec.Bytes message) :
-    hintMessage (hintFor message) = message := by
+theorem hintFor_message (message : Spec.Message n) (bytes : Spec.Bytes message) :
+    hintMessage n (hintFor message) = message := by
   unfold hintMessage
   apply Vector.ext
   intro i hi

@@ -220,7 +220,7 @@ def assignmentJson (place : RegionIndex → Nat) (a : Assignment F) : Except Str
 
 /-- Validate and serialize `ops` at placement `starts` into the `witgen.json` payload, returning
 the JSON alongside the seeded fixed tables and fixed cells for Lean's evaluation cross-check. -/
-def buildWitgen (ops : Operations F) (starts : List Nat) (placement : String) :
+def buildWitgen (ops : Operations F) (starts : List Nat) (placement : String) (hintWidth : Nat := 24) :
     Except String (Json × FixedTables × Cells) := do
   let place : RegionIndex → Nat := fun region => starts.toArray[region]!
   let assignments := Operations.assignments place ops 0
@@ -236,7 +236,7 @@ def buildWitgen (ops : Operations F) (starts : List Nat) (placement : String) :
   let json := Json.mkObj [
     ("schema", "midnight-vk-export-witgen-v1"), ("region_starts", toJson starts),
     ("contract_placement", placement),
-    ("hint", Json.mkObj [("key", SHA256.Semantics.Preimage.hintKey), ("width", 24)]),
+    ("hint", Json.mkObj [("key", SHA256.Semantics.Preimage.hintKey), ("width", hintWidth)]),
     ("fixed_tables", fixedTablesJson), ("fixed_cells", fixedCellsJson),
     ("assignments", Json.arr program)]
   return (json, tables, initialFixed)
@@ -254,9 +254,9 @@ def parseMessage (hex : String) : Except String SHA256.Spec.Message := do
 /-- `OUT/witgen.json`, then `OUT/prove/HEX/witness.json` for each message HEX (every advice
 assignment as `[column, absolute row, value]`, in first-write order). `contract` is the contract's
 own placement when it uses this planner, so `contract_placement` says whether the witness is the
-contract's `generated`. -/
+contract's `generated`. `hintWidth` is the message length the circuit reads; HEX messages are 24-byte only. -/
 def main (source : CS) (k : Nat) (ops : Operations F) (planner : Layout.Planner) (contract : Option (List Nat))
-    (args : List String) : IO UInt32 := do
+    (args : List String) (hintWidth : Nat := 24) : IO UInt32 := do
   let out :: hexes := args | throw (IO.userError "usage: OUT_DIR HEX...")
   let out : System.FilePath := out
   let messages ← hexes.mapM fun hex => return (hex, ← IO.ofExcept (parseMessage hex))
@@ -273,7 +273,7 @@ def main (source : CS) (k : Nat) (ops : Operations F) (planner : Layout.Planner)
     if column.kind == .advice && (column.index ≥ source.numAdvice || row < 0 || row.toNat ≥ usableRows) then
       throw (IO.userError s!"advice cell {column.index} {row} outside {source.numAdvice} columns, {usableRows} rows")
   let placement := if contract == some starts then "same" else "differs"
-  let (witgen, tables, initialFixed) ← IO.ofExcept (buildWitgen ops starts placement)
+  let (witgen, tables, initialFixed) ← IO.ofExcept (buildWitgen ops starts placement hintWidth)
   IO.FS.writeFile (out / "witgen.json") witgen.compress
   let planned ← IO.monoMsNow
   IO.println s!"witgen: {assignments.length} assignments, contract placement {placement}, exported in {planned - start} ms"

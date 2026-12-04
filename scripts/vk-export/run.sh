@@ -17,7 +17,9 @@
 # checks that a tampered advice cell or another digest fails (the copy tamper is skipped without an advice-instance
 # copy). Only a verifier rejection passes a check; a prover failure or a skip leaves it unexercised and the message
 # PARTIAL. The key comparison stays the top-level status; the proofs are in report.json's prove.
-# Environment: VK_CONTRACT the challenge repository's Challenge/ directory (required); VK_ZK midnight-zk at
+# Environment: VK_CONTRACT the challenge repository's Challenge/ directory (required); VK_INSTANCE the instance whose
+# `Solution.<instance>.candidate` is exported (default MidnightSHA256Pareto; a multi-block instance such as
+# MidnightSHA256MultiBlock183 is read through its `compiled` candidate); VK_ZK midnight-zk at
 # 1e39c120 with the Filecoin assets (default: next to this repository); VK_PROJECT the scratch Lean project, reused
 # so the contract builds once (default OUT/project), and only for the contract sources, backend revision, toolchain
 # and mode it was created with (its vk-project.json, report.json's project); VK_LEAN_ARGS / VK_RUST_ARGS extra exporter / keygen arguments
@@ -53,6 +55,14 @@ done
 [ "$#" -eq 2 ] || usage
 zkdep=$(realpath -m "$repo/../midnight-zk")  # what native/Cargo.toml builds against
 zk=${VK_ZK:-$zkdep}; contract=${VK_CONTRACT:?set VK_CONTRACT to the Challenge/ dir of the challenge repository}
+instance=${VK_INSTANCE:-MidnightSHA256Pareto}
+[[ $instance =~ ^MidnightSHA256[A-Za-z0-9]+$ ]] || { echo "VK_INSTANCE $instance is not a Midnight SHA-256 instance" >&2; exit 2; }
+# The 24-byte candidate coerces to its compilation; a multi-block one is indexed by its length and does not.
+candidate=Solution.$instance.candidate; hint=
+# A multi-block instance names its length (no number: the 134-byte ZswapOutput preimage).
+if [ "$instance" != MidnightSHA256Pareto ]; then
+  candidate="$candidate.compiled"; n=${instance#MidnightSHA256MultiBlock}; hint=" (hintWidth := ${n:-134})"
+fi
 input=$(realpath "$1"); out=$(realpath -m "$2"); mkdir -p "$out"
 project=$(realpath -m "${VK_PROJECT:-$out/project}")
 mode=kernel-checking-skipped; [ "${VK_KERNEL:-0}" = 1 ] && mode=kernel-checking-enabled
@@ -103,15 +113,14 @@ PY
 
 write_driver() {
   mkdir -p "$project"
-  cat > "$project/VKExport.lean" <<'LEAN'
-import Solution.MidnightSHA256Pareto.Main
+  { echo "import Solution.$instance.Main"; cat <<'LEAN'
 import MidnightExport.Export
 import MidnightExport.Witness
 open Challenge.MidnightSHA256Pareto
 
 def main (args : List String) : IO UInt32 := do
   -- A `Configured.Candidate` coerces to its compilation: `Backend.compile` of its program, synthesized at its config.
-  let c : Rust.Candidate := Solution.MidnightSHA256Pareto.candidate
+  let c : Rust.Candidate := CANDIDATE
   let ops := Rust.operations c
   let requested :: args := args | throw (IO.userError "expected a floor planner")
   let exportArgs := args.takeWhile (· != "--witness")
@@ -150,8 +159,9 @@ def main (args : List String) : IO UInt32 := do
   if code != 0 || witnessArgs.isEmpty then return code
   -- Under another planner than the contract's, the witness is for that planner's key only.
   let contract := if alternate then none else some (Rust.starts c)
-  Midnight.Export.Witness.main c.source c.k ops planner contract witnessArgs
+  Midnight.Export.Witness.main c.source c.k ops planner contract witnessArgsHINT
 LEAN
+  } | sed -e "s/CANDIDATE/$candidate/" -e "s/HINT/$hint/" > "$project/VKExport.lean"
 }
 
 identity() {  # identity CONTRACT_DIR: what a VK_PROJECT is built from, as canonical JSON
@@ -218,8 +228,8 @@ PY
 one() {  # one SUBMISSION_DIR OUT
   local sub=$1 dir=$2; mkdir -p "$dir"
   [ "$dir" = "$out" ] || { clear_outputs "$dir"; cp "$out/midnight-zk.json" "$out/project.json" "$dir/"; }
-  rm -rf "$project/Solution"; mkdir -p "$project/Solution/MidnightSHA256Pareto"
-  cp "$sub"/*.lean "$project/Solution/MidnightSHA256Pareto/"
+  rm -rf "$project/Solution"; mkdir -p "$project/Solution/$instance"
+  cp "$sub"/*.lean "$project/Solution/$instance/"
   local t0 t1 t2 t3 status=0 build=$mode
   failed() {  # failed STAGE: a FAIL report naming the stage (compare.py --failed)
     printf '{"lean_build": "%s"}\n' "$build" > "$dir/timings.json"
@@ -230,7 +240,7 @@ one() {  # one SUBMISSION_DIR OUT
     # A kernel-checking build fails on a build error instead of falling back to stubs.
     if [ $mode = kernel-checking-enabled ]; then build=failed; failed elaborate; return 1; fi
     # Proofs written against another formalization version may not elaborate; `candidate` may still.
-    python3 -I "$here/stub.py" "$project"/Solution/MidnightSHA256Pareto/*.lean; build=proofs-stubbed
+    python3 -I "$here/stub.py" "$project"/Solution/"$instance"/*.lean; build=proofs-stubbed
     if ! (cd "$project" && lake build VKExport > "$dir/elaborate-stubbed.log" 2>&1); then
       build=failed; failed elaborate; return 1
     fi
